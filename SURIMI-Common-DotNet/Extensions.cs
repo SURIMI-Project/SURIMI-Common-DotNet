@@ -2,6 +2,10 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 
 namespace Microsoft.Extensions.Hosting;
 
@@ -10,6 +14,50 @@ namespace Microsoft.Extensions.Hosting;
 // To learn more about using this project, see https://aka.ms/dotnet/aspire/service-defaults
 public static class Extensions
 {
+    /// <summary>
+    /// Configures structured logs and ASP.NET Core, HTTP, and gRPC client tracing.
+    /// OTLP export is enabled when an endpoint is configured; Aspire's service name takes precedence.
+    /// Call once during startup, separately from AddServiceDefaults.
+    /// </summary>
+    public static TBuilder ConfigureOpenTelemetry<TBuilder>(this TBuilder builder, string? serviceName = null)
+        where TBuilder : IHostApplicationBuilder
+    {
+        var exportOtlp = !string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
+        var configuredServiceName = builder.Configuration["OTEL_SERVICE_NAME"];
+        var resolvedServiceName = !string.IsNullOrWhiteSpace(configuredServiceName)
+            ? configuredServiceName
+            : !string.IsNullOrWhiteSpace(serviceName) ? serviceName : builder.Environment.ApplicationName;
+
+        builder.Logging.AddOpenTelemetry(logging =>
+        {
+            logging.IncludeFormattedMessage = true;
+            logging.IncludeScopes = true;
+            logging.ParseStateValues = true;
+
+            if (exportOtlp)
+            {
+                logging.AddOtlpExporter();
+            }
+        });
+
+        builder.Services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService(resolvedServiceName))
+            .WithTracing(tracing =>
+            {
+                tracing
+                    .AddAspNetCoreInstrumentation(options => options.RecordException = true)
+                    .AddHttpClientInstrumentation(options => options.RecordException = true)
+                    .AddGrpcClientInstrumentation();
+
+                if (exportOtlp)
+                {
+                    tracing.AddOtlpExporter();
+                }
+            });
+
+        return builder;
+    }
+
     public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
         builder.AddDefaultHealthChecks();
