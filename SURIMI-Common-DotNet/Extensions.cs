@@ -41,7 +41,7 @@ public static class Extensions
         });
 
         builder.Services.AddOpenTelemetry()
-            .ConfigureResource(resource => resource.AddService(resolvedServiceName))
+            .ConfigureResource(resource => resource.AddService(resolvedServiceName, autoGenerateServiceInstanceId: false))
             .WithTracing(tracing =>
             {
                 tracing
